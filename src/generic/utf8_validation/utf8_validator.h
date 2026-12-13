@@ -38,10 +38,12 @@ simdutf_really_inline void check_remainder(checker &c, const uint8_t *input,
 }
 
 /**
- * Validates that the string is actual UTF-8.
+ * Validates that the string is actual UTF-8. Inlined: a call costs a short
+ * input as much as its check.
  */
 template <class checker>
-bool generic_validate_utf8(const uint8_t *input, size_t length) {
+simdutf_really_inline bool generic_validate_utf8(const uint8_t *input,
+                                                 size_t length) {
   checker c{};
   // The full blocks leave 1 to 64 bytes to check_remainder. An invalid input
   // stops within 4 KiB of its first error. The test runs once per 4 KiB,
@@ -68,7 +70,8 @@ bool generic_validate_utf8(const uint8_t *input, size_t length) {
   return !c.errors();
 }
 
-bool generic_validate_utf8(const char *input, size_t length) {
+simdutf_really_inline bool generic_validate_utf8(const char *input,
+                                                 size_t length) {
   return generic_validate_utf8<utf8_checker>(
       reinterpret_cast<const uint8_t *>(input), length);
 }
