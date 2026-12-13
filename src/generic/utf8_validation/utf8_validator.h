@@ -60,23 +60,31 @@ simdutf_really_inline bool generic_validate_utf8(const uint8_t *input,
     return generic_validate_short_utf8<checker>(input, length);
   }
   checker c{};
-  // The full blocks leave 1 to 64 bytes to check_remainder. An invalid input
-  // stops within 4 KiB of its first error. The test runs once per 4 KiB,
-  // outside the loop over the blocks, which then holds the checker alone, and
-  // not after the last blocks, which the final test covers.
+  // The full blocks leave 1 to 64 bytes to check_remainder.
   size_t idx = 0;
-  while (true) {
-    const size_t stop =
-        idx + std::min<size_t>((length - idx - 1) / 64 * 64, 4096);
-    for (; idx != stop; idx += 64) {
-      c.check_next_input(simd::simd8x64<uint8_t>(input + idx));
+  if (length > 65536 + 64) {
+    // A long invalid input stops within 4 KiB of its first error. The test
+    // runs once per 4 KiB, outside the loop over the blocks, which then holds
+    // the checker alone, and not after the last blocks, which the final test
+    // covers.
+    while (true) {
+      const size_t stop =
+          idx + std::min<size_t>((length - idx - 1) / 64 * 64, 4096);
+      for (; idx != stop; idx += 64) {
+        c.check_next_input(simd::simd8x64<uint8_t>(input + idx));
+      }
+      if (length - idx <= 64) {
+        break;
+      }
+      if (c.errors()) {
+        return false;
+      }
     }
-    if (length - idx <= 64) {
-      break;
-    }
-    if (c.errors()) {
-      return false;
-    }
+  }
+  // A shorter input takes one pass over its blocks: on inputs of random
+  // lengths, the end of each stride above is a mispredicted branch.
+  for (const size_t stop = (length - 1) / 64 * 64; idx != stop; idx += 64) {
+    c.check_next_input(simd::simd8x64<uint8_t>(input + idx));
   }
   check_remainder(c, input, length, idx);
   return !c.errors();

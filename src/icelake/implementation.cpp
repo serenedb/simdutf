@@ -347,19 +347,28 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
   avx512_utf8_checker checker{};
   const char *ptr = buf;
   const char *end = ptr + len;
-  // Get the 512-bit reads onto a 64-byte boundary. A load whose address
-  // straddles a cache line costs two accesses, and callers rarely hand us an
-  // aligned buffer.
-  //
-  // We cannot simply mask-load a short head block to reach the boundary: the
-  // checker carries state from one block to the next, and zero padding in the
-  // middle of a character would read as a truncated sequence. Instead we
-  // consume one full (unaligned) block and re-seed the cross-block state from
-  // the three bytes preceding the aligned start. Those three bytes must lie
-  // inside the buffer, hence the requirement that the adjustment be at least
-  // three. Below a couple of kilobytes the fixed cost of the prologue is not
-  // repaid.
-  if (len >= 2048) {
+  // An input of up to 64 KiB takes one pass over its blocks: on inputs of
+  // random lengths, the end of each stride below is a mispredicted branch.
+  // The inputs too short to align have a copy of that loop of their own: one
+  // loop shared with the aligned inputs put a taken branch before it.
+  if (len < 2048) {
+    for (const char *const stop = ptr + size_t(end - ptr) / 64 * 64;
+         ptr != stop; ptr += 64) {
+      checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+    }
+  } else {
+    // Get the 512-bit reads onto a 64-byte boundary. A load whose address
+    // straddles a cache line costs two accesses, and callers rarely hand us
+    // an aligned buffer.
+    //
+    // We cannot simply mask-load a short head block to reach the boundary:
+    // the checker carries state from one block to the next, and zero padding
+    // in the middle of a character would read as a truncated sequence.
+    // Instead we consume one full (unaligned) block and re-seed the
+    // cross-block state from the three bytes preceding the aligned start.
+    // Those three bytes must lie inside the buffer, hence the requirement
+    // that the adjustment be at least three. Below a couple of kilobytes the
+    // fixed cost of the prologue is not repaid.
     const uintptr_t misalignment = reinterpret_cast<uintptr_t>(ptr) % 64;
     if (misalignment != 0 && misalignment <= 61) {
       const size_t adjustment = 64 - misalignment;
@@ -372,27 +381,34 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
       checker.prev_input_block = prev3;
       checker.prev_incomplete = is_incomplete(prev3);
     }
-  }
-  // An invalid input stops within 4 KiB of its first error. The test runs once
-  // per 4 KiB, outside the loop over the blocks, which then holds the checker
-  // alone, and not after the last blocks, which the final test covers.
-  while (true) {
-    const char *const stop =
-        ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
-    for (; ptr != stop; ptr += 64) {
-      checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
-    }
-    if (end - ptr < 64) {
-      break;
-    }
-    if (checker.errors()) {
-      return false;
+    if (end - ptr <= 65536 + 64) {
+      for (const char *const stop = ptr + size_t(end - ptr) / 64 * 64;
+           ptr != stop; ptr += 64) {
+        checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+      }
+    } else {
+      // A long invalid input stops within 4 KiB of its first error. The test
+      // runs once per 4 KiB, outside the loop over the blocks, which then
+      // holds the checker alone, and not after the last blocks, which the
+      // final test covers.
+      while (true) {
+        const char *const stop =
+            ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
+        for (; ptr != stop; ptr += 64) {
+          checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+        }
+        if (end - ptr < 64) {
+          break;
+        }
+        if (checker.errors()) {
+          return false;
+        }
+      }
     }
   }
   if (end != ptr) {
-    const __m512i utf8 = _mm512_maskz_loadu_epi8(
-        ~UINT64_C(0) >> (64 - (end - ptr)), (const __m512i *)ptr);
-    checker.check_next_input(utf8);
+    checker.check_next_input(_mm512_maskz_loadu_epi8(
+        _bzhi_u64(~UINT64_C(0), size_t(end - ptr)), (const __m512i *)ptr));
   }
   checker.check_eof();
   return !checker.errors();
