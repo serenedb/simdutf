@@ -8,23 +8,7 @@ namespace {
 #endif
 using namespace simd;
 
-#if SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
-simdutf_really_inline bool is_ascii(const simd8x64<uint8_t> &input) {
-  return input.reduce_or().is_ascii();
-}
-#endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
-
-#if SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
-simdutf_really_inline simd8<bool>
-must_be_2_3_continuation(const simd8<uint8_t> prev2,
-                         const simd8<uint8_t> prev3) {
-  simd8<uint8_t> is_third_byte =
-      prev2.saturating_sub(0xe0u - 0x80); // Only 111_____ will be > 0x80
-  simd8<uint8_t> is_fourth_byte =
-      prev3.saturating_sub(0xf0u - 0x80); // Only 1111____ will be > 0x80
-  return simd8<bool>(is_third_byte | is_fourth_byte);
-}
-#endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
+#include "haswell/utf8_checker_helpers.inl.cpp"
 
 #if SIMDUTF_FEATURE_UTF16 || SIMDUTF_FEATURE_DETECT_ENCODING
 namespace utf16 {
