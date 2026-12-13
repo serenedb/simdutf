@@ -204,6 +204,10 @@ template <> struct simd8<uint8_t> : base8_numeric<uint8_t> {
 
   // Order-specific operations
   simdutf_really_inline simd8<uint8_t>
+  max_val(const simd8<uint8_t> other) const {
+    return _mm_max_epu8(*this, other);
+  }
+  simdutf_really_inline simd8<uint8_t>
   min_val(const simd8<uint8_t> other) const {
     return _mm_min_epu8(*this, other);
   }
@@ -358,6 +362,22 @@ template <typename T> struct simd8x64 {
         .to_bitmask();
   }
 }; // struct simd8x64<T>
+
+// The 0 < n <= 64 bytes at ptr followed by zeros. Reads no byte outside
+// [begin, ptr + n).
+simdutf_really_inline simd8x64<uint8_t>
+load_block_partial(const uint8_t *ptr, size_t n, const uint8_t *begin) {
+  __m128i parts[4];
+  for (size_t i = 0; i < 4; i++) {
+    const size_t off = 16 * i;
+    parts[i] =
+        off + 16 <= n
+            ? _mm_loadu_si128(reinterpret_cast<const __m128i *>(ptr + off))
+        : off < n ? internal::load_partial_16(ptr + off, n - off, begin, 0)
+                  : _mm_setzero_si128();
+  }
+  return simd8x64<uint8_t>(parts[0], parts[1], parts[2], parts[3]);
+}
 
 #include "simdutf/westmere/simd16-inl.h"
 #include "simdutf/westmere/simd32-inl.h"

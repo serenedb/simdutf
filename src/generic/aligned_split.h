@@ -6,7 +6,8 @@ constexpr size_t min_bytes = 65536;
 
 template <typename T>
 simdutf_really_inline size_t head(const T *p, size_t len) {
-  if (len * sizeof(T) < min_bytes) {
+  // Most inputs are short: one branch sends them to the kernel.
+  if (simdutf_likely(len * sizeof(T) < min_bytes)) {
     return 0;
   }
   const size_t misalignment = reinterpret_cast<uintptr_t>(p) % 64;
@@ -47,61 +48,76 @@ simdutf_never_inline auto out_of_line(Args... args) noexcept {
   return F(args...);
 }
 
+// Each helper calls F on the whole input when there is no head, and leaves
+// the split to a function of its own: a call that keeps its arguments for a
+// second call saves registers, which the calls without a split do not pay.
+
+template <auto F, typename T>
+simdutf_never_inline size_t sum_split(const T *p, size_t len,
+                                      size_t h) noexcept {
+  return out_of_line<F>(p, h) + out_of_line<F>(p + h, len - h);
+}
+
 template <auto F, typename T>
 simdutf_really_inline size_t sum(const T *p, size_t len, size_t h) {
-  const size_t first = h == 0 ? 0 : out_of_line<F>(p, h);
-  return first + F(p + h, len - h);
+  return h == 0 ? F(p, len) : sum_split<F>(p, len, h);
+}
+
+template <auto F, typename T>
+simdutf_never_inline bool all_split(const T *p, size_t len, size_t h) noexcept {
+  return out_of_line<F>(p, h) && out_of_line<F>(p + h, len - h);
 }
 
 template <auto F, typename T>
 simdutf_really_inline bool all(const T *p, size_t len, size_t h) {
-  if (h != 0 && !out_of_line<F>(p, h)) {
-    return false;
-  }
-  return F(p + h, len - h);
+  return h == 0 ? F(p, len) : all_split<F>(p, len, h);
 }
 
 template <auto F, typename T>
-simdutf_really_inline result first_error(const T *p, size_t len, size_t h) {
-  if (h != 0) {
-    const result first = out_of_line<F>(p, h);
-    if (first.error != error_code::SUCCESS) {
-      return first;
-    }
+simdutf_never_inline result first_error_split(const T *p, size_t len,
+                                              size_t h) noexcept {
+  const result first = out_of_line<F>(p, h);
+  if (first.error != error_code::SUCCESS) {
+    return first;
   }
-  result r = F(p + h, len - h);
+  result r = out_of_line<F>(p + h, len - h);
   r.count += h;
   return r;
 }
 
+template <auto F, typename T>
+simdutf_really_inline result first_error(const T *p, size_t len, size_t h) {
+  return h == 0 ? F(p, len) : first_error_split<F>(p, len, h);
+}
+
 #if SIMDUTF_FEATURE_UTF8
 template <auto F>
-simdutf_really_inline utf8_result with_counts(const char *p, size_t len,
-                                              size_t h) {
-  utf8_result first;
-  if (h != 0) {
-    first = out_of_line<F>(p, h);
-    if (first.error != error_code::SUCCESS) {
-      return first;
-    }
+simdutf_never_inline utf8_result with_counts_split(const char *p, size_t len,
+                                                   size_t h) noexcept {
+  const utf8_result first = out_of_line<F>(p, h);
+  if (first.error != error_code::SUCCESS) {
+    return first;
   }
-  utf8_result r = F(p + h, len - h);
+  utf8_result r = out_of_line<F>(p + h, len - h);
   r.input_count += h;
   r.continuation_count += first.continuation_count;
   r.four_byte_count += first.four_byte_count;
   return r;
 }
+
+template <auto F>
+simdutf_really_inline utf8_result with_counts(const char *p, size_t len,
+                                              size_t h) {
+  return h == 0 ? F(p, len) : with_counts_split<F>(p, len, h);
+}
 #endif // SIMDUTF_FEATURE_UTF8
 
 #if SIMDUTF_FEATURE_UTF16
 template <auto F>
-simdutf_really_inline result count_with_flag(const char16_t *p, size_t len,
-                                             size_t h) {
-  result first;
-  if (h != 0) {
-    first = out_of_line<F>(p, h);
-  }
-  result r = F(p + h, len - h);
+simdutf_never_inline result count_with_flag_split(const char16_t *p, size_t len,
+                                                  size_t h) noexcept {
+  const result first = out_of_line<F>(p, h);
+  result r = out_of_line<F>(p + h, len - h);
   r.count += first.count;
   if (first.error != error_code::SUCCESS) {
     r.error = first.error;
@@ -110,12 +126,26 @@ simdutf_really_inline result count_with_flag(const char16_t *p, size_t len,
 }
 
 template <auto F>
+simdutf_really_inline result count_with_flag(const char16_t *p, size_t len,
+                                             size_t h) {
+  return h == 0 ? F(p, len) : count_with_flag_split<F>(p, len, h);
+}
+
+template <auto F>
+simdutf_never_inline void transform_split(const char16_t *in, size_t len,
+                                          char16_t *out, size_t h) noexcept {
+  out_of_line<F>(in, h, out);
+  out_of_line<F>(in + h, len - h, out + h);
+}
+
+template <auto F>
 simdutf_really_inline void transform(const char16_t *in, size_t len,
                                      char16_t *out, size_t h) {
-  if (h != 0) {
-    out_of_line<F>(in, h, out);
+  if (h == 0) {
+    F(in, len, out);
+  } else {
+    transform_split<F>(in, len, out, h);
   }
-  F(in + h, len - h, out + h);
 }
 #endif // SIMDUTF_FEATURE_UTF16
 

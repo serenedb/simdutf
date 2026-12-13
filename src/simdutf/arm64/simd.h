@@ -238,6 +238,10 @@ template <> struct simd8<uint8_t> : base_u8<uint8_t> {
 
   // Order-specific operations
   simdutf_really_inline uint8_t max_val() const { return vmaxvq_u8(*this); }
+  simdutf_really_inline simd8<uint8_t>
+  max_val(const simd8<uint8_t> other) const {
+    return vmaxq_u8(*this, other);
+  }
   simdutf_really_inline simd8<bool>
   operator>=(const simd8<uint8_t> other) const {
     return vcgeq_u8(*this, other);
@@ -540,6 +544,21 @@ template <typename T> struct simd8x64 {
         .to_bitmask();
   }
 }; // struct simd8x64<T>
+
+// The 0 < n <= 64 bytes at ptr followed by zeros. Reads no byte outside
+// [begin, ptr + n).
+simdutf_really_inline simd8x64<uint8_t>
+load_block_partial(const uint8_t *ptr, size_t n, const uint8_t *begin) {
+  uint8x16_t parts[4];
+  for (size_t i = 0; i < 4; i++) {
+    const size_t off = 16 * i;
+    parts[i] = off + 16 <= n ? vld1q_u8(ptr + off)
+               : off < n
+                   ? internal::load_partial_16(ptr + off, n - off, begin, 0)
+                   : vdupq_n_u8(0);
+  }
+  return simd8x64<uint8_t>(parts[0], parts[1], parts[2], parts[3]);
+}
 #include "simdutf/arm64/simd16-inl.h"
 #include "simdutf/arm64/simd32-inl.h"
 #include "simdutf/arm64/simd64-inl.h"

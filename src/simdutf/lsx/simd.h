@@ -117,6 +117,10 @@ template <> struct simd8<uint8_t> : base_u8<uint8_t> {
   }
 
   // Order-specific operations
+  simdutf_really_inline simd8<uint8_t>
+  max_val(const simd8<uint8_t> other) const {
+    return __lsx_vmax_bu(*this, other);
+  }
   simdutf_really_inline simd8<bool>
   operator>=(const simd8<uint8_t> other) const {
     return __lsx_vsle_bu(other, *this);
@@ -408,6 +412,14 @@ template <typename T> struct simd8x64 {
         .to_bitmask();
   }
 }; // struct simd8x64<T>
+
+// The 0 < n <= 64 bytes at ptr followed by zeros.
+simdutf_really_inline simd8x64<uint8_t>
+load_block_partial(const uint8_t *ptr, size_t n, const uint8_t *) {
+  uint8_t block[64]{};
+  std::memcpy(block, ptr, n);
+  return simd8x64<uint8_t>(block);
+}
 
 #include "simdutf/lsx/simd16-inl.h"
 #include "simdutf/lsx/simd32-inl.h"

@@ -340,6 +340,12 @@ template <> struct simd8<uint8_t> : base8_numeric<uint8_t> {
     return (vector_type)vec_subs(this->value, (vector_type)other);
   }
 
+  // Order-specific operations
+  simdutf_really_inline simd8<uint8_t>
+  max_val(const simd8<uint8_t> other) const {
+    return (vector_type)vec_max(this->value, (vector_type)other);
+  }
+
   // Same as >, but only guarantees true is nonzero (< guarantees true = -1)
   simdutf_really_inline simd8<uint8_t>
   gt_bits(const simd8<uint8_t> other) const {
@@ -611,6 +617,14 @@ template <typename T> struct simd8x64 {
     }
   }
 }; // struct simd8x64<T>
+
+// The 0 < n <= 64 bytes at ptr followed by zeros.
+simdutf_really_inline simd8x64<uint8_t>
+load_block_partial(const uint8_t *ptr, size_t n, const uint8_t *) {
+  uint8_t block[64]{};
+  std::memcpy(block, ptr, n);
+  return simd8x64<uint8_t>(block);
+}
 
 simdutf_really_inline simd8<uint8_t> avg(const simd8<uint8_t> a,
                                          const simd8<uint8_t> b) {

@@ -324,27 +324,67 @@ implementation::detect_encodings(const char *input,
 #endif // SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
+namespace {
+// An input of at most a block takes a small function of its own, which runs
+// faster than the same code inlined into the large one. A full block takes a
+// plain load, which is faster than a masked one.
+// Checks an input of at most a block. A shorter input is padded with zeros,
+// which the block check finds where a character should have continued, so only
+// a full block checks the end of the input.
+template <bool full_block>
+simdutf_really_inline bool short_utf8_valid(const char *buf, size_t len) {
+  avx512_utf8_checker checker{};
+  if (full_block) {
+    checker.check_next_input(_mm512_loadu_si512((const __m512i *)buf));
+    checker.check_eof();
+  } else {
+    checker.check_next_input(_mm512_maskz_loadu_epi8(
+        _bzhi_u64(~UINT64_C(0), len), (const __m512i *)buf));
+  }
+  return _mm512_test_epi8_mask(checker.error, checker.error) == 0;
+}
+
+simdutf_really_inline bool short_utf8_valid(const char *buf, size_t len) {
+  return simdutf_likely(len < 64) ? short_utf8_valid<false>(buf, len)
+                                  : short_utf8_valid<true>(buf, len);
+}
+
+simdutf_never_inline bool validate_short_utf8(const char *buf, size_t len) {
+  return short_utf8_valid(buf, len);
+}
+
+} // namespace
+
 simdutf_warn_unused bool
 implementation::validate_utf8(const char *buf, size_t len) const noexcept {
-  if (simdutf_unlikely(len == 0)) {
-    return true;
+  if (len <= 64) {
+    return validate_short_utf8(buf, len);
   }
   avx512_utf8_checker checker{};
   const char *ptr = buf;
   const char *end = ptr + len;
-  // Get the 512-bit reads onto a 64-byte boundary. A load whose address
-  // straddles a cache line costs two accesses, and callers rarely hand us an
-  // aligned buffer.
-  //
-  // We cannot simply mask-load a short head block to reach the boundary: the
-  // checker carries state from one block to the next, and zero padding in the
-  // middle of a character would read as a truncated sequence. Instead we
-  // consume one full (unaligned) block and re-seed the cross-block state from
-  // the three bytes preceding the aligned start. Those three bytes must lie
-  // inside the buffer, hence the requirement that the adjustment be at least
-  // three. Below a couple of kilobytes the fixed cost of the prologue is not
-  // repaid.
-  if (len >= 2048) {
+  // An input of up to 64 KiB takes one pass over its blocks: on inputs of
+  // random lengths, the end of each stride below is a mispredicted branch.
+  // The inputs too short to align have a copy of that loop of their own: one
+  // loop shared with the aligned inputs put a taken branch before it.
+  if (len < 2048) {
+    for (const char *const stop = ptr + size_t(end - ptr) / 64 * 64;
+         ptr != stop; ptr += 64) {
+      checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+    }
+  } else {
+    // Get the 512-bit reads onto a 64-byte boundary. A load whose address
+    // straddles a cache line costs two accesses, and callers rarely hand us
+    // an aligned buffer.
+    //
+    // We cannot simply mask-load a short head block to reach the boundary:
+    // the checker carries state from one block to the next, and zero padding
+    // in the middle of a character would read as a truncated sequence.
+    // Instead we consume one full (unaligned) block and re-seed the
+    // cross-block state from the three bytes preceding the aligned start.
+    // Those three bytes must lie inside the buffer, hence the requirement
+    // that the adjustment be at least three. Below a couple of kilobytes the
+    // fixed cost of the prologue is not repaid.
     const uintptr_t misalignment = reinterpret_cast<uintptr_t>(ptr) % 64;
     if (misalignment != 0 && misalignment <= 61) {
       const size_t adjustment = 64 - misalignment;
@@ -354,25 +394,36 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
       // this is safe even though ptr - 64 may point before buf.
       const __m512i prev3 = _mm512_maskz_loadu_epi8(
           UINT64_C(0xE000000000000000), (const __m512i *)(ptr - 64));
-      checker.prev_input_block = prev3;
-      checker.prev_incomplete = is_incomplete(prev3);
+      checker.set_prev_input(prev3);
     }
-  }
-  ptrdiff_t left_at_next_check = (end - ptr) - 1024;
-  for (; end - ptr >= 64; ptr += 64) {
-    const __m512i utf8 = _mm512_loadu_si512((const __m512i *)ptr);
-    if (!checker.check_next_input(utf8) &&
-        simdutf_unlikely(end - ptr <= left_at_next_check)) {
-      if (checker.errors()) {
-        return false;
+    if (end - ptr <= 65536 + 64) {
+      for (const char *const stop = ptr + size_t(end - ptr) / 64 * 64;
+           ptr != stop; ptr += 64) {
+        checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
       }
-      left_at_next_check = (end - ptr) - 1024;
+    } else {
+      // A long invalid input stops within 4 KiB of its first error. The test
+      // runs once per 4 KiB, outside the loop over the blocks, which then
+      // holds the checker alone, and not after the last blocks, which the
+      // final test covers.
+      while (true) {
+        const char *const stop =
+            ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
+        for (; ptr != stop; ptr += 64) {
+          checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+        }
+        if (end - ptr < 64) {
+          break;
+        }
+        if (checker.errors()) {
+          return false;
+        }
+      }
     }
   }
   if (end != ptr) {
-    const __m512i utf8 = _mm512_maskz_loadu_epi8(
-        ~UINT64_C(0) >> (64 - (end - ptr)), (const __m512i *)ptr);
-    checker.check_next_input(utf8);
+    checker.check_next_input(_mm512_maskz_loadu_epi8(
+        _bzhi_u64(~UINT64_C(0), size_t(end - ptr)), (const __m512i *)ptr));
   }
   checker.check_eof();
   return !checker.errors();
@@ -382,13 +433,14 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
 #if SIMDUTF_FEATURE_UTF8
 simdutf_warn_unused result implementation::validate_utf8_with_errors(
     const char *buf, size_t len) const noexcept {
-  if (simdutf_unlikely(len == 0)) {
+  // A valid input of at most a block returns here; an invalid one goes on to
+  // the code below, which finds its error.
+  if (len <= 64 && simdutf_likely(short_utf8_valid(buf, len))) {
     return result(error_code::SUCCESS, len);
   }
   avx512_utf8_checker checker{};
   const char *ptr = buf;
   const char *end = ptr + len;
-  size_t count{0};
   // Largest prefix that a clean error check has already cleared. On failure it
   // is handed to the scalar rewind, which re-validates forward from there to
   // the end of the buffer, so naming a position earlier than the error only
@@ -413,34 +465,35 @@ simdutf_warn_unused result implementation::validate_utf8_with_errors(
         return scalar::utf8::rewind_and_validate_with_errors(buf, buf, len);
       }
       ptr += adjustment;
-      count = adjustment;
       // Only the top three lanes are read. Masked-out lanes never fault, so
       // this is safe even though ptr - 64 may point before buf.
       const __m512i prev3 = _mm512_maskz_loadu_epi8(
           UINT64_C(0xE000000000000000), (const __m512i *)(ptr - 64));
-      checker.prev_input_block = prev3;
-      checker.prev_incomplete = is_incomplete(prev3);
+      checker.set_prev_input(prev3);
     }
   }
-  // checker.error is a sticky OR-accumulator, so it does not have to be tested
-  // every 64 bytes. Testing it every eighth block takes a vptestmb, a ktest
-  // and a branch out of the hot loop; an error is then handed to the scalar
-  // rewind at most nine blocks early, which only lengthens the rare error
-  // path.
-  unsigned since = 0;
-  for (; end - ptr >= 64; ptr += 64) {
-    const __m512i utf8 = _mm512_loadu_si512((const __m512i *)ptr);
-    checker.check_next_input(utf8);
-    count += 64;
-    if (++since == 8) {
-      since = 0;
-      if (simdutf_unlikely(checker.errors())) {
+  // checker.error is a sticky OR-accumulator, so it is tested once per 4 KiB,
+  // outside the loop over the blocks, which then holds the checker alone, and
+  // not after the last blocks, which the final test covers. The scalar rewind
+  // then starts at most 4 KiB and a block before the error, which only
+  // lengthens the rare error path. An input of at most a block takes only the
+  // masked load below, which costs less than setting up the loop.
+  if (end - ptr > 64) {
+    while (true) {
+      const char *const stop =
+          ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
+      for (; ptr != stop; ptr += 64) {
+        checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+      }
+      if (end - ptr < 64 || simdutf_unlikely(checker.errors())) {
         break;
       }
-      safe = count >= 64 ? count - 64 : 0;
+      safe = size_t(ptr - buf) - 64;
     }
   }
-  if (!checker.errors() && end != ptr) {
+  // After an error the loop may leave more than a block, which the rewind
+  // checks.
+  if (end - ptr <= 64 && end != ptr) {
     const __m512i utf8 = _mm512_maskz_loadu_epi8(
         ~UINT64_C(0) >> (64 - (end - ptr)), (const __m512i *)ptr);
     checker.check_next_input(utf8);
