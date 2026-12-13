@@ -29,41 +29,55 @@ simdutf_really_inline void check_remainder(checker &c, const uint8_t *input,
       c.check_overlapping_input(in,
                                 simd::simd8<uint8_t>(input + start - width));
     }
-  } else if (idx != length) {
-    // Only an empty input leaves no bytes, and its pointer may be null.
+  } else {
     c.check_next_input(
         simd::load_block_partial(input + idx, length - idx, input));
   }
   c.check_eof();
 }
 
+// An input of at most a block takes a small function of its own, which runs
+// faster on inputs of random lengths than the same code inlined into the large
+// one.
+template <class checker>
+simdutf_never_inline bool generic_validate_short_utf8(const uint8_t *input,
+                                                      size_t length) {
+  checker c{};
+  // An empty input's pointer may be null.
+  if (length != 0) {
+    c.check_next_input(simd::load_block_partial(input, length, input));
+  }
+  c.check_eof();
+  return !c.errors();
+}
+
 /**
- * Validates that the string is actual UTF-8. Inlined: a call costs a short
- * input as much as its check.
+ * Validates that the string is actual UTF-8. Inlined into validate_utf8, which
+ * then takes a short input to its function with a single jump.
  */
 template <class checker>
 simdutf_really_inline bool generic_validate_utf8(const uint8_t *input,
                                                  size_t length) {
+  if (length <= 64) {
+    return generic_validate_short_utf8<checker>(input, length);
+  }
   checker c{};
   // The full blocks leave 1 to 64 bytes to check_remainder. An invalid input
   // stops within 4 KiB of its first error. The test runs once per 4 KiB,
   // outside the loop over the blocks, which then holds the checker alone, and
-  // not after the last blocks, which the final test covers. The guard keeps
-  // the checker's constants out of the path of the inputs of at most a block.
+  // not after the last blocks, which the final test covers.
   size_t idx = 0;
-  if (length > 64) {
-    while (true) {
-      const size_t stop =
-          idx + std::min<size_t>((length - idx - 1) / 64 * 64, 4096);
-      for (; idx != stop; idx += 64) {
-        c.check_next_input(simd::simd8x64<uint8_t>(input + idx));
-      }
-      if (length - idx <= 64) {
-        break;
-      }
-      if (c.errors()) {
-        return false;
-      }
+  while (true) {
+    const size_t stop =
+        idx + std::min<size_t>((length - idx - 1) / 64 * 64, 4096);
+    for (; idx != stop; idx += 64) {
+      c.check_next_input(simd::simd8x64<uint8_t>(input + idx));
+    }
+    if (length - idx <= 64) {
+      break;
+    }
+    if (c.errors()) {
+      return false;
     }
   }
   check_remainder(c, input, length, idx);

@@ -324,10 +324,25 @@ implementation::detect_encodings(const char *input,
 #endif // SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
+namespace {
+// An input of at most a block takes a small function of its own, which runs
+// faster than the same code inlined into the large one. A full block takes a
+// plain load, which is faster than a masked one.
+simdutf_never_inline bool validate_short_utf8(const char *buf, size_t len) {
+  avx512_utf8_checker checker{};
+  checker.check_next_input(
+      len == 64 ? _mm512_loadu_si512((const __m512i *)buf)
+                : _mm512_maskz_loadu_epi8(_bzhi_u64(~UINT64_C(0), len),
+                                          (const __m512i *)buf));
+  checker.check_eof();
+  return !checker.errors();
+}
+} // namespace
+
 simdutf_warn_unused bool
 implementation::validate_utf8(const char *buf, size_t len) const noexcept {
-  if (simdutf_unlikely(len == 0)) {
-    return true;
+  if (len <= 64) {
+    return validate_short_utf8(buf, len);
   }
   avx512_utf8_checker checker{};
   const char *ptr = buf;
@@ -360,22 +375,18 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
   }
   // An invalid input stops within 4 KiB of its first error. The test runs once
   // per 4 KiB, outside the loop over the blocks, which then holds the checker
-  // alone, and not after the last blocks, which the final test covers. An
-  // input of at most a block takes only the masked load below, which costs
-  // less than setting up the loop.
-  if (end - ptr > 64) {
-    while (true) {
-      const char *const stop =
-          ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
-      for (; ptr != stop; ptr += 64) {
-        checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
-      }
-      if (end - ptr < 64) {
-        break;
-      }
-      if (checker.errors()) {
-        return false;
-      }
+  // alone, and not after the last blocks, which the final test covers.
+  while (true) {
+    const char *const stop =
+        ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
+    for (; ptr != stop; ptr += 64) {
+      checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+    }
+    if (end - ptr < 64) {
+      break;
+    }
+    if (checker.errors()) {
+      return false;
     }
   }
   if (end != ptr) {
