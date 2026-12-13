@@ -7,25 +7,23 @@ namespace utf8_validation {
 // before the window (the last 64 bytes of the input) fill a register, the
 // window is checked in place: the bytes that the last full block already
 // checked are checked again with the same preceding bytes, so they give the
-// same result. An ASCII tail cannot start or finish a multibyte character, so
-// it only needs check_eof(), which reports a character that the last full
-// block left incomplete. Shorter inputs load the tail followed by zeros.
+// same result. An ASCII window cannot start or finish a multibyte character,
+// so it only needs check_eof(), which reports a character that the last full
+// block left incomplete. Any other window is checked whole, even when its
+// bytes from idx on are ASCII: telling them apart costs a branch that text
+// mispredicts, and more than the check. Shorter inputs load the tail followed
+// by zeros.
 template <class checker>
 simdutf_really_inline void check_remainder(checker &c, const uint8_t *input,
                                            size_t length, size_t idx) {
   constexpr size_t block = sizeof(simd::simd8x64<uint8_t>);
   constexpr size_t width = sizeof(simd::simd8<uint8_t>);
-  static_assert(block == 8 * sizeof(uint64_t), "one mask bit per byte");
   if (length >= block + width) {
     // The window starts at or before idx: the full blocks leave 1 to 64
-    // bytes, so 0 <= idx - start < 64.
+    // bytes.
     const size_t start = length - block;
     const simd::simd8x64<uint8_t> in(input + start);
-    // Bit i is set if byte start + i is not ASCII, so the bytes from idx on
-    // are the top length - idx bits. is_ascii() goes first because GCC, up
-    // to at least GCC 17, builds gteq_unsigned(0x80) from min and compare
-    // instead of one movemask, which costs ASCII tails about 0.5 ns.
-    if (!in.is_ascii() && (in.gteq_unsigned(0x80) >> (idx - start)) != 0) {
+    if (!in.is_ascii()) {
       c.check_overlapping_input(in,
                                 simd::simd8<uint8_t>(input + start - width));
     }
