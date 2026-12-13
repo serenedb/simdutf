@@ -61,7 +61,7 @@ must_be_2_3_continuation(const __m512i input, const __m512i prev_input) {
 // Return nonzero if there are incomplete multibyte characters at the end of the
 // block: e.g. if there is a 4-byte character, but it is 3 bytes from the end.
 //
-simdutf_really_inline __m512i is_incomplete(const __m512i input) {
+simdutf_really_inline __mmask64 is_incomplete(const __m512i input) {
   // If the previous input's last 3 bytes match this, they're too short (they
   // ended at EOF):
   // ... 1111____ 111_____ 11______
@@ -69,18 +69,28 @@ simdutf_really_inline __m512i is_incomplete(const __m512i input) {
                                         0xffffffffffffffff, 0xffffffffffffffff,
                                         0xffffffffffffffff, 0xffffffffffffffff,
                                         0xffffffffffffffff, 0xbfdfefffffffffff);
-  return _mm512_subs_epu8(input, max_value);
+  return _mm512_cmpgt_epu8_mask(input, max_value);
 }
 
 struct avx512_utf8_checker {
   // If this is nonzero, there has been a UTF-8 error.
   __m512i error{};
 
-  // The last input we received
+  // The last input that took the full check.
   __m512i prev_input_block{};
-  // Whether the last input we received was incomplete (used for ASCII fast
-  // path)
-  __m512i prev_incomplete{};
+  // Nonzero if that input ended with a byte of a multibyte character, which
+  // may continue into the next input. The next input then takes the full
+  // check even if it is ASCII, which finds whether it should have continued
+  // the character. The flag is the top bit of the input's non-ASCII mask, a
+  // scalar the ASCII test already has, so an ASCII input costs no vector
+  // instruction beyond its own test.
+  uint64_t ends_non_ascii{};
+
+  // Resumes after `prev`, whose characters may continue into the next input.
+  simdutf_really_inline void set_prev_input(const __m512i prev) {
+    this->prev_input_block = prev;
+    this->ends_non_ascii = uint64_t(_mm512_movepi8_mask(prev)) >> 63;
+  }
 
   //
   // Check whether the current bytes are valid UTF-8.
@@ -103,22 +113,22 @@ struct avx512_utf8_checker {
   simdutf_really_inline void check_eof() {
     // If the previous block had incomplete UTF-8 characters at the end, an
     // ASCII block can't possibly finish them.
-    this->error = _mm512_or_si512(this->error, this->prev_incomplete);
+    this->error = _mm512_or_si512(
+        this->error, _mm512_movm_epi8(is_incomplete(this->prev_input_block)));
   }
 
-  // returns true if ASCII.
+  // returns true if ASCII and the last input that took the full check ended
+  // with an ASCII byte.
   simdutf_really_inline bool check_next_input(const __m512i input) {
     const __m512i v_80 = _mm512_set1_epi8(char(0x80));
-    const __mmask64 ascii = _mm512_test_epi8_mask(input, v_80);
-    if (simdutf_likely(ascii == 0)) {
-      this->error = _mm512_or_si512(this->error, this->prev_incomplete);
+    const uint64_t non_ascii = _mm512_test_epi8_mask(input, v_80);
+    if (simdutf_likely((non_ascii | this->ends_non_ascii) == 0)) {
       return true;
-    } else {
-      this->check_utf8_bytes(input, this->prev_input_block);
-      this->prev_incomplete = is_incomplete(input);
-      this->prev_input_block = input;
-      return false;
     }
+    this->check_utf8_bytes(input, this->prev_input_block);
+    this->prev_input_block = input;
+    this->ends_non_ascii = non_ascii >> 63;
+    return false;
   }
   // do not forget to call check_eof!
   simdutf_really_inline bool errors() const {

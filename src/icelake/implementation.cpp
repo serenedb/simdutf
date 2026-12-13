@@ -328,15 +328,31 @@ namespace {
 // An input of at most a block takes a small function of its own, which runs
 // faster than the same code inlined into the large one. A full block takes a
 // plain load, which is faster than a masked one.
-simdutf_never_inline bool validate_short_utf8(const char *buf, size_t len) {
+// Checks an input of at most a block. A shorter input is padded with zeros,
+// which the block check finds where a character should have continued, so only
+// a full block checks the end of the input.
+template <bool full_block>
+simdutf_really_inline bool short_utf8_valid(const char *buf, size_t len) {
   avx512_utf8_checker checker{};
-  checker.check_next_input(
-      len == 64 ? _mm512_loadu_si512((const __m512i *)buf)
-                : _mm512_maskz_loadu_epi8(_bzhi_u64(~UINT64_C(0), len),
-                                          (const __m512i *)buf));
-  checker.check_eof();
-  return !checker.errors();
+  if (full_block) {
+    checker.check_next_input(_mm512_loadu_si512((const __m512i *)buf));
+    checker.check_eof();
+  } else {
+    checker.check_next_input(_mm512_maskz_loadu_epi8(
+        _bzhi_u64(~UINT64_C(0), len), (const __m512i *)buf));
+  }
+  return _mm512_test_epi8_mask(checker.error, checker.error) == 0;
 }
+
+simdutf_really_inline bool short_utf8_valid(const char *buf, size_t len) {
+  return simdutf_likely(len < 64) ? short_utf8_valid<false>(buf, len)
+                                  : short_utf8_valid<true>(buf, len);
+}
+
+simdutf_never_inline bool validate_short_utf8(const char *buf, size_t len) {
+  return short_utf8_valid(buf, len);
+}
+
 } // namespace
 
 simdutf_warn_unused bool
@@ -378,8 +394,7 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
       // this is safe even though ptr - 64 may point before buf.
       const __m512i prev3 = _mm512_maskz_loadu_epi8(
           UINT64_C(0xE000000000000000), (const __m512i *)(ptr - 64));
-      checker.prev_input_block = prev3;
-      checker.prev_incomplete = is_incomplete(prev3);
+      checker.set_prev_input(prev3);
     }
     if (end - ptr <= 65536 + 64) {
       for (const char *const stop = ptr + size_t(end - ptr) / 64 * 64;
@@ -418,7 +433,9 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
 #if SIMDUTF_FEATURE_UTF8
 simdutf_warn_unused result implementation::validate_utf8_with_errors(
     const char *buf, size_t len) const noexcept {
-  if (simdutf_unlikely(len == 0)) {
+  // A valid input of at most a block returns here; an invalid one goes on to
+  // the code below, which finds its error.
+  if (len <= 64 && simdutf_likely(short_utf8_valid(buf, len))) {
     return result(error_code::SUCCESS, len);
   }
   avx512_utf8_checker checker{};
@@ -452,8 +469,7 @@ simdutf_warn_unused result implementation::validate_utf8_with_errors(
       // this is safe even though ptr - 64 may point before buf.
       const __m512i prev3 = _mm512_maskz_loadu_epi8(
           UINT64_C(0xE000000000000000), (const __m512i *)(ptr - 64));
-      checker.prev_input_block = prev3;
-      checker.prev_incomplete = is_incomplete(prev3);
+      checker.set_prev_input(prev3);
     }
   }
   // checker.error is a sticky OR-accumulator, so it is tested once per 4 KiB,
