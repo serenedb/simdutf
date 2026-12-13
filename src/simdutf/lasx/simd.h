@@ -403,6 +403,12 @@ template <> struct simd8<uint8_t> : base8_numeric<uint8_t> {
     return __lasx_xvssub_bu(this->value, other);
   }
 
+  // Order-specific operations
+  simdutf_really_inline simd8<uint8_t>
+  max_val(const simd8<uint8_t> other) const {
+    return __lasx_xvmax_bu(this->value, other);
+  }
+
   // Same as >, but only guarantees true is nonzero (< guarantees true = -1)
   simdutf_really_inline simd8<uint8_t>
   gt_bits(const simd8<uint8_t> other) const {

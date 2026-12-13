@@ -204,6 +204,10 @@ template <> struct simd8<uint8_t> : base8_numeric<uint8_t> {
 
   // Order-specific operations
   simdutf_really_inline simd8<uint8_t>
+  max_val(const simd8<uint8_t> other) const {
+    return _mm_max_epu8(*this, other);
+  }
+  simdutf_really_inline simd8<uint8_t>
   min_val(const simd8<uint8_t> other) const {
     return _mm_min_epu8(*this, other);
   }

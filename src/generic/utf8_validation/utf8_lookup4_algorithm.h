@@ -214,7 +214,10 @@ struct utf8_checker {
   // checker). Callers that only validate can ignore the return value.
   simdutf_really_inline bool check_next_input(const simd8x64<uint8_t> &input) {
     if (simdutf_likely(is_ascii(input))) {
-      this->error |= this->prev_incomplete;
+      // A byte max, not an or: clang turns two ors of the error, one on each
+      // path, into one or of a value that each path copies into a register.
+      // The error is only tested for zero, which a max keeps.
+      this->error = this->error.max_val(this->prev_incomplete);
       return true;
     } else {
       // you might think that a for-loop would work, but under Visual Studio, it
@@ -279,7 +282,9 @@ struct utf8_segmenter {
   simdutf_really_inline block_counts
   check_next_input_with_counts(const simd8x64<uint8_t> &input) {
     if (simdutf_likely(is_ascii(input))) {
-      this->checker.error |= this->checker.prev_incomplete;
+      // A byte max, not an or: see utf8_checker::check_next_input.
+      this->checker.error =
+          this->checker.error.max_val(this->checker.prev_incomplete);
       return block_counts{0, 0};
     } else {
       size_t prev_continuations = this->continuations;

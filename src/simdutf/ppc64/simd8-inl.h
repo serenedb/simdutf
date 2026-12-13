@@ -340,6 +340,12 @@ template <> struct simd8<uint8_t> : base8_numeric<uint8_t> {
     return (vector_type)vec_subs(this->value, (vector_type)other);
   }
 
+  // Order-specific operations
+  simdutf_really_inline simd8<uint8_t>
+  max_val(const simd8<uint8_t> other) const {
+    return (vector_type)vec_max(this->value, (vector_type)other);
+  }
+
   // Same as >, but only guarantees true is nonzero (< guarantees true = -1)
   simdutf_really_inline simd8<uint8_t>
   gt_bits(const simd8<uint8_t> other) const {
