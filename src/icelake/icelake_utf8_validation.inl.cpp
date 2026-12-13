@@ -110,7 +110,7 @@ struct avx512_utf8_checker {
   simdutf_really_inline bool check_next_input(const __m512i input) {
     const __m512i v_80 = _mm512_set1_epi8(char(0x80));
     const __mmask64 ascii = _mm512_test_epi8_mask(input, v_80);
-    if (ascii == 0) {
+    if (simdutf_likely(ascii == 0)) {
       this->error = _mm512_or_si512(this->error, this->prev_incomplete);
       return true;
     } else {
