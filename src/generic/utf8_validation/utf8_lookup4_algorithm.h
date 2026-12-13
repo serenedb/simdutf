@@ -116,7 +116,41 @@ simdutf_really_inline simd8<uint8_t> is_incomplete(const simd8<uint8_t> input) {
   // If the previous input's last 3 bytes match this, they're too short (they
   // ended at EOF):
   // ... 1111____ 111_____ 11______
-  static const uint8_t max_array[32] = {255,
+  // A vector holds the last bytes of the array: 64 bytes cover the widest
+  // vector the checker runs on (simdjson's RVV with 512-bit registers).
+  static const uint8_t max_array[64] = {255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
+                                        255,
                                         255,
                                         255,
                                         255,
@@ -222,10 +256,13 @@ struct utf8_checker {
     } else {
       // you might think that a for-loop would work, but under Visual Studio, it
       // is not good enough.
-      static_assert((simd8x64<uint8_t>::NUM_CHUNKS == 2) ||
+      static_assert((simd8x64<uint8_t>::NUM_CHUNKS == 1) ||
+                        (simd8x64<uint8_t>::NUM_CHUNKS == 2) ||
                         (simd8x64<uint8_t>::NUM_CHUNKS == 4),
-                    "We support either two or four chunks per 64-byte block.");
-      if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 2) {
+                    "We support one, two or four chunks per 64-byte block.");
+      if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 1) {
+        this->check_utf8_bytes(input.chunks[0], this->prev_input_block);
+      } else if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 2) {
         this->check_utf8_bytes(input.chunks[0], this->prev_input_block);
         this->check_utf8_bytes(input.chunks[1], input.chunks[0]);
       } else if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 4) {
@@ -291,10 +328,13 @@ struct utf8_segmenter {
       size_t prev_four_byte = this->four_byte;
       // you might think that a for-loop would work, but under Visual Studio, it
       // is not good enough.
-      static_assert((simd8x64<uint8_t>::NUM_CHUNKS == 2) ||
+      static_assert((simd8x64<uint8_t>::NUM_CHUNKS == 1) ||
+                        (simd8x64<uint8_t>::NUM_CHUNKS == 2) ||
                         (simd8x64<uint8_t>::NUM_CHUNKS == 4),
-                    "We support either two or four chunks per 64-byte block.");
-      if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 2) {
+                    "We support one, two or four chunks per 64-byte block.");
+      if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 1) {
+        this->check_utf8_bytes(input.chunks[0], this->checker.prev_input_block);
+      } else if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 2) {
         this->check_utf8_bytes(input.chunks[0], this->checker.prev_input_block);
         this->check_utf8_bytes(input.chunks[1], input.chunks[0]);
       } else if constexpr (simd8x64<uint8_t>::NUM_CHUNKS == 4) {
