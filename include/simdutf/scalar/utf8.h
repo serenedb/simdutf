@@ -8,6 +8,74 @@ namespace scalar {
 namespace {
 namespace utf8 {
 
+// Checks the character whose first byte, data[pos], is not ASCII: if the bytes
+// before len hold all of it and it is valid, moves pos past it and returns
+// true. A scanner that meets such bytes one character at a time calls it too,
+// with its own type of position.
+template <class BytePtr, class Pos>
+simdutf_constexpr23 simdutf_really_inline bool
+validate_character(BytePtr data, Pos &pos, size_t len) noexcept {
+  const unsigned char byte = data[pos];
+  uint32_t code_point = 0;
+  if ((byte & 0b11100000) == 0b11000000) {
+    if (uint64_t(pos) + 2 > len) {
+      return false;
+    }
+    if ((data[pos + 1] & 0b11000000) != 0b10000000) {
+      return false;
+    }
+    // range check
+    code_point = (byte & 0b00011111) << 6 | (data[pos + 1] & 0b00111111);
+    if (code_point < 0x80) {
+      return false;
+    }
+    pos += 2;
+    return true;
+  } else if ((byte & 0b11110000) == 0b11100000) {
+    if (uint64_t(pos) + 3 > len) {
+      return false;
+    }
+    if ((data[pos + 1] & 0b11000000) != 0b10000000) {
+      return false;
+    }
+    if ((data[pos + 2] & 0b11000000) != 0b10000000) {
+      return false;
+    }
+    // range check
+    code_point = (byte & 0b00001111) << 12 | (data[pos + 1] & 0b00111111) << 6 |
+                 (data[pos + 2] & 0b00111111);
+    if ((code_point < 0x800) || (0xd7ff < code_point && code_point < 0xe000)) {
+      return false;
+    }
+    pos += 3;
+    return true;
+  } else if ((byte & 0b11111000) == 0b11110000) { // 0b11110000
+    if (uint64_t(pos) + 4 > len) {
+      return false;
+    }
+    if ((data[pos + 1] & 0b11000000) != 0b10000000) {
+      return false;
+    }
+    if ((data[pos + 2] & 0b11000000) != 0b10000000) {
+      return false;
+    }
+    if ((data[pos + 3] & 0b11000000) != 0b10000000) {
+      return false;
+    }
+    // range check
+    code_point =
+        (byte & 0b00000111) << 18 | (data[pos + 1] & 0b00111111) << 12 |
+        (data[pos + 2] & 0b00111111) << 6 | (data[pos + 3] & 0b00111111);
+    if (code_point <= 0xffff || 0x10ffff < code_point) {
+      return false;
+    }
+    pos += 4;
+    return true;
+  }
+  // we may have a continuation
+  return false;
+}
+
 // credit: based on code from Google Fuchsia (Apache Licensed)
 template <class BytePtr>
 simdutf_constexpr23 simdutf_warn_unused bool validate(BytePtr data,
@@ -16,14 +84,12 @@ simdutf_constexpr23 simdutf_warn_unused bool validate(BytePtr data,
       std::is_same<typename std::decay<decltype(*data)>::type, uint8_t>::value,
       "dereferencing the data pointer must result in a uint8_t");
   uint64_t pos = 0;
-  uint32_t code_point = 0;
   while (pos < len) {
-    uint64_t next_pos;
 #if SIMDUTF_CPLUSPLUS23
     if !consteval
 #endif
     { // check if the next 16 bytes are ascii.
-      next_pos = pos + 16;
+      const uint64_t next_pos = pos + 16;
       if (next_pos <= len) { // if it is safe to read 16 more bytes, check
                              // that they are ascii
         uint64_t v1{};
@@ -47,64 +113,9 @@ simdutf_constexpr23 simdutf_warn_unused bool validate(BytePtr data,
       byte = data[pos];
     }
 
-    if ((byte & 0b11100000) == 0b11000000) {
-      next_pos = pos + 2;
-      if (next_pos > len) {
-        return false;
-      }
-      if ((data[pos + 1] & 0b11000000) != 0b10000000) {
-        return false;
-      }
-      // range check
-      code_point = (byte & 0b00011111) << 6 | (data[pos + 1] & 0b00111111);
-      if (code_point < 0x80) {
-        return false;
-      }
-    } else if ((byte & 0b11110000) == 0b11100000) {
-      next_pos = pos + 3;
-      if (next_pos > len) {
-        return false;
-      }
-      if ((data[pos + 1] & 0b11000000) != 0b10000000) {
-        return false;
-      }
-      if ((data[pos + 2] & 0b11000000) != 0b10000000) {
-        return false;
-      }
-      // range check
-      code_point = (byte & 0b00001111) << 12 |
-                   (data[pos + 1] & 0b00111111) << 6 |
-                   (data[pos + 2] & 0b00111111);
-      if ((code_point < 0x800) ||
-          (0xd7ff < code_point && code_point < 0xe000)) {
-        return false;
-      }
-    } else if ((byte & 0b11111000) == 0b11110000) { // 0b11110000
-      next_pos = pos + 4;
-      if (next_pos > len) {
-        return false;
-      }
-      if ((data[pos + 1] & 0b11000000) != 0b10000000) {
-        return false;
-      }
-      if ((data[pos + 2] & 0b11000000) != 0b10000000) {
-        return false;
-      }
-      if ((data[pos + 3] & 0b11000000) != 0b10000000) {
-        return false;
-      }
-      // range check
-      code_point =
-          (byte & 0b00000111) << 18 | (data[pos + 1] & 0b00111111) << 12 |
-          (data[pos + 2] & 0b00111111) << 6 | (data[pos + 3] & 0b00111111);
-      if (code_point <= 0xffff || 0x10ffff < code_point) {
-        return false;
-      }
-    } else {
-      // we may have a continuation
+    if (!validate_character(data, pos, len)) {
       return false;
     }
-    pos = next_pos;
   }
   return true;
 }
