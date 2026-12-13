@@ -17,7 +17,7 @@ simdutf_really_inline void check_remainder(checker &c, const uint8_t *input,
   constexpr size_t width = sizeof(simd::simd8<uint8_t>);
   static_assert(block == 8 * sizeof(uint64_t), "one mask bit per byte");
   if (length >= block + width) {
-    // The window starts at or before idx: buf_block_reader leaves 1 to 64
+    // The window starts at or before idx: the full blocks leave 1 to 64
     // bytes, so 0 <= idx - start < 64.
     const size_t start = length - block;
     const simd::simd8x64<uint8_t> in(input + start);
@@ -45,20 +45,28 @@ simdutf_really_inline void check_remainder(checker &c, const uint8_t *input,
 template <class checker>
 bool generic_validate_utf8(const uint8_t *input, size_t length) {
   checker c{};
-  buf_block_reader<64> reader(input, length);
-  size_t next_check = 1024;
-  while (reader.has_full_block()) {
-    simd::simd8x64<uint8_t> in(reader.full_block());
-    if (!c.check_next_input(in) &&
-        simdutf_unlikely(reader.block_index() >= next_check)) {
+  // The full blocks leave 1 to 64 bytes to check_remainder. An invalid input
+  // stops within 4 KiB of its first error. The test runs once per 4 KiB,
+  // outside the loop over the blocks, which then holds the checker alone, and
+  // not after the last blocks, which the final test covers. The guard keeps
+  // the checker's constants out of the path of the inputs of at most a block.
+  size_t idx = 0;
+  if (length > 64) {
+    while (true) {
+      const size_t stop =
+          idx + std::min<size_t>((length - idx - 1) / 64 * 64, 4096);
+      for (; idx != stop; idx += 64) {
+        c.check_next_input(simd::simd8x64<uint8_t>(input + idx));
+      }
+      if (length - idx <= 64) {
+        break;
+      }
       if (c.errors()) {
         return false;
       }
-      next_check = reader.block_index() + 1024;
     }
-    reader.advance();
   }
-  check_remainder(c, input, length, reader.block_index());
+  check_remainder(c, input, length, idx);
   return !c.errors();
 }
 

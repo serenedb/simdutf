@@ -358,15 +358,24 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
       checker.prev_incomplete = is_incomplete(prev3);
     }
   }
-  ptrdiff_t left_at_next_check = (end - ptr) - 1024;
-  for (; end - ptr >= 64; ptr += 64) {
-    const __m512i utf8 = _mm512_loadu_si512((const __m512i *)ptr);
-    if (!checker.check_next_input(utf8) &&
-        simdutf_unlikely(end - ptr <= left_at_next_check)) {
+  // An invalid input stops within 4 KiB of its first error. The test runs once
+  // per 4 KiB, outside the loop over the blocks, which then holds the checker
+  // alone, and not after the last blocks, which the final test covers. An
+  // input of at most a block takes only the masked load below, which costs
+  // less than setting up the loop.
+  if (end - ptr > 64) {
+    while (true) {
+      const char *const stop =
+          ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
+      for (; ptr != stop; ptr += 64) {
+        checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+      }
+      if (end - ptr < 64) {
+        break;
+      }
       if (checker.errors()) {
         return false;
       }
-      left_at_next_check = (end - ptr) - 1024;
     }
   }
   if (end != ptr) {
@@ -388,7 +397,6 @@ simdutf_warn_unused result implementation::validate_utf8_with_errors(
   avx512_utf8_checker checker{};
   const char *ptr = buf;
   const char *end = ptr + len;
-  size_t count{0};
   // Largest prefix that a clean error check has already cleared. On failure it
   // is handed to the scalar rewind, which re-validates forward from there to
   // the end of the buffer, so naming a position earlier than the error only
@@ -413,7 +421,6 @@ simdutf_warn_unused result implementation::validate_utf8_with_errors(
         return scalar::utf8::rewind_and_validate_with_errors(buf, buf, len);
       }
       ptr += adjustment;
-      count = adjustment;
       // Only the top three lanes are read. Masked-out lanes never fault, so
       // this is safe even though ptr - 64 may point before buf.
       const __m512i prev3 = _mm512_maskz_loadu_epi8(
@@ -422,25 +429,28 @@ simdutf_warn_unused result implementation::validate_utf8_with_errors(
       checker.prev_incomplete = is_incomplete(prev3);
     }
   }
-  // checker.error is a sticky OR-accumulator, so it does not have to be tested
-  // every 64 bytes. Testing it every eighth block takes a vptestmb, a ktest
-  // and a branch out of the hot loop; an error is then handed to the scalar
-  // rewind at most nine blocks early, which only lengthens the rare error
-  // path.
-  unsigned since = 0;
-  for (; end - ptr >= 64; ptr += 64) {
-    const __m512i utf8 = _mm512_loadu_si512((const __m512i *)ptr);
-    checker.check_next_input(utf8);
-    count += 64;
-    if (++since == 8) {
-      since = 0;
-      if (simdutf_unlikely(checker.errors())) {
+  // checker.error is a sticky OR-accumulator, so it is tested once per 4 KiB,
+  // outside the loop over the blocks, which then holds the checker alone, and
+  // not after the last blocks, which the final test covers. The scalar rewind
+  // then starts at most 4 KiB and a block before the error, which only
+  // lengthens the rare error path. An input of at most a block takes only the
+  // masked load below, which costs less than setting up the loop.
+  if (end - ptr > 64) {
+    while (true) {
+      const char *const stop =
+          ptr + std::min<size_t>(size_t(end - ptr) / 64 * 64, 4096);
+      for (; ptr != stop; ptr += 64) {
+        checker.check_next_input(_mm512_loadu_si512((const __m512i *)ptr));
+      }
+      if (end - ptr < 64 || simdutf_unlikely(checker.errors())) {
         break;
       }
-      safe = count >= 64 ? count - 64 : 0;
+      safe = size_t(ptr - buf) - 64;
     }
   }
-  if (!checker.errors() && end != ptr) {
+  // After an error the loop may leave more than a block, which the rewind
+  // checks.
+  if (end - ptr <= 64 && end != ptr) {
     const __m512i utf8 = _mm512_maskz_loadu_epi8(
         ~UINT64_C(0) >> (64 - (end - ptr)), (const __m512i *)ptr);
     checker.check_next_input(utf8);
