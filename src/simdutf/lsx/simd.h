@@ -409,6 +409,14 @@ template <typename T> struct simd8x64 {
   }
 }; // struct simd8x64<T>
 
+// The 0 < n <= 64 bytes at ptr followed by zeros.
+simdutf_really_inline simd8x64<uint8_t>
+load_block_partial(const uint8_t *ptr, size_t n, const uint8_t *) {
+  uint8_t block[64]{};
+  std::memcpy(block, ptr, n);
+  return simd8x64<uint8_t>(block);
+}
+
 #include "simdutf/lsx/simd16-inl.h"
 #include "simdutf/lsx/simd32-inl.h"
 #include "simdutf/lsx/simd64-inl.h"

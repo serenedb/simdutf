@@ -9,7 +9,7 @@ namespace utf8_validation {
 // checked are checked again with the same preceding bytes, so they give the
 // same result. An ASCII tail cannot start or finish a multibyte character, so
 // it only needs check_eof(), which reports a character that the last full
-// block left incomplete. Shorter inputs copy the tail to the stack.
+// block left incomplete. Shorter inputs load the tail followed by zeros.
 template <class checker>
 simdutf_really_inline void check_remainder(checker &c, const uint8_t *input,
                                            size_t length, size_t idx) {
@@ -30,11 +30,9 @@ simdutf_really_inline void check_remainder(checker &c, const uint8_t *input,
                                 simd::simd8<uint8_t>(input + start - width));
     }
   } else if (idx != length) {
-    // Only an empty input leaves no bytes. Its pointer may be null, and
-    // memcpy from a null pointer is undefined.
-    uint8_t buffer[block]{};
-    std::memcpy(buffer, input + idx, length - idx);
-    c.check_next_input(simd::simd8x64<uint8_t>(buffer));
+    // Only an empty input leaves no bytes, and its pointer may be null.
+    c.check_next_input(
+        simd::load_block_partial(input + idx, length - idx, input));
   }
   c.check_eof();
 }

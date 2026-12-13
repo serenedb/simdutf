@@ -48,6 +48,7 @@ namespace haswell {} // namespace haswell
   //
   #include "simdutf/haswell/implementation.h"
   #include "simdutf/haswell/intrinsics.h"
+  #include "simdutf/partial_load.h"
 
   //
   // The rest need to be inside the region

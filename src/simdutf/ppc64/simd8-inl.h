@@ -612,6 +612,14 @@ template <typename T> struct simd8x64 {
   }
 }; // struct simd8x64<T>
 
+// The 0 < n <= 64 bytes at ptr followed by zeros.
+simdutf_really_inline simd8x64<uint8_t>
+load_block_partial(const uint8_t *ptr, size_t n, const uint8_t *) {
+  uint8_t block[64]{};
+  std::memcpy(block, ptr, n);
+  return simd8x64<uint8_t>(block);
+}
+
 simdutf_really_inline simd8<uint8_t> avg(const simd8<uint8_t> a,
                                          const simd8<uint8_t> b) {
   return vec_avg(a.value, b.value);

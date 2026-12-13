@@ -43,6 +43,7 @@ namespace westmere {} // namespace westmere
   //
   #include "simdutf/westmere/implementation.h"
   #include "simdutf/westmere/intrinsics.h"
+  #include "simdutf/partial_load.h"
 
   //
   // The rest need to be inside the region

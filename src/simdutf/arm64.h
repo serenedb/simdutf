@@ -28,6 +28,7 @@ namespace arm64 {} // namespace arm64
 } // namespace simdutf
 
   #include "simdutf/arm64/implementation.h"
+  #include "simdutf/partial_load.h"
 
   #include "simdutf/arm64/begin.h"
 

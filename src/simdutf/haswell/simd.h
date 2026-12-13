@@ -346,6 +346,22 @@ template <typename T> struct simd8x64 {
   }
 }; // struct simd8x64<T>
 
+// The 0 < n <= 64 bytes at ptr followed by zeros. Reads no byte outside
+// [begin, ptr + n).
+simdutf_really_inline simd8x64<uint8_t>
+load_block_partial(const uint8_t *ptr, size_t n, const uint8_t *begin) {
+  __m256i halves[2];
+  for (size_t i = 0; i < 2; i++) {
+    const size_t off = 32 * i;
+    halves[i] =
+        off + 32 <= n
+            ? _mm256_loadu_si256(reinterpret_cast<const __m256i *>(ptr + off))
+        : off < n ? internal::load_partial_32(ptr + off, n - off, begin, 0)
+                  : _mm256_setzero_si256();
+  }
+  return simd8x64<uint8_t>(halves[0], halves[1]);
+}
+
 #include "simdutf/haswell/simd16-inl.h"
 #include "simdutf/haswell/simd32-inl.h"
 #include "simdutf/haswell/simd64-inl.h"
