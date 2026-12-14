@@ -251,6 +251,11 @@ simdutf_warn_unused bool
 implementation::validate_utf8(const char *buf, size_t len) const noexcept {
   return lsx::utf8_validation::generic_validate_utf8(buf, len);
 }
+
+simdutf_warn_unused bool
+implementation::validate_utf8_text(const char *buf, size_t len) const noexcept {
+  return lsx::utf8_validation::generic_validate_utf8_text(buf, len);
+}
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8

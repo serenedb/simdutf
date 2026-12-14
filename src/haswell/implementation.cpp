@@ -179,6 +179,20 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
   return aligned_split::all<validate_utf8_unsplit>(
       buf, len, aligned_split::utf8_head(buf, len));
 }
+
+simdutf_really_inline bool validate_utf8_text_unsplit(const char *buf,
+                                                      size_t len) noexcept {
+  return haswell::utf8_validation::generic_validate_utf8_text(buf, len);
+}
+
+simdutf_warn_unused bool
+implementation::validate_utf8_text(const char *buf, size_t len) const noexcept {
+  if (len < aligned_split::min_bytes) {
+    return validate_utf8_text_unsplit(buf, len);
+  }
+  return aligned_split::all<validate_utf8_text_unsplit>(
+      buf, len, aligned_split::utf8_head(buf, len));
+}
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8

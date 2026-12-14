@@ -64,6 +64,11 @@ target_link_libraries(validate_utf8_basic_tests
   PUBLIC simdutf::tests::helpers
          simdutf::tests::reference)
 
+add_cpp_test(validate_utf8_text_tests)
+target_link_libraries(validate_utf8_text_tests
+  PUBLIC simdutf::tests::helpers
+         simdutf::tests::reference)
+
 
 add_cpp_test(select_implementation)
 target_link_libraries(select_implementation

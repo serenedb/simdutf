@@ -300,6 +300,20 @@ detect_encodings(const detail::input_span_of_byte_like auto &input) noexcept {
  * @return true if and only if the string is valid UTF-8.
  */
 simdutf_warn_unused bool validate_utf8(const char *buf, size_t len) noexcept;
+
+/**
+ * Validate the UTF-8 string and check that it contains no NUL (0x00) byte.
+ * Same answer as validate_utf8(buf, len) && memchr(buf, 0, len) == nullptr,
+ * in a single pass at the speed of validate_utf8.
+ *
+ * Overridden by each implementation.
+ *
+ * @param buf the UTF-8 string to validate.
+ * @param len the length of the string in bytes.
+ * @return true if and only if the string is valid UTF-8 without NUL bytes.
+ */
+simdutf_warn_unused bool validate_utf8_text(const char *buf,
+                                            size_t len) noexcept;
   #if SIMDUTF_SPAN
 simdutf_constexpr23 simdutf_really_inline simdutf_warn_unused bool
 validate_utf8(const detail::input_span_of_byte_like auto &input) noexcept {
@@ -5718,6 +5732,18 @@ public:
    */
   simdutf_warn_unused virtual bool validate_utf8(const char *buf,
                                                  size_t len) const noexcept = 0;
+
+  /**
+   * Validate the UTF-8 string and check that it contains no NUL (0x00) byte.
+   *
+   * Overridden by each implementation.
+   *
+   * @param buf the UTF-8 string to validate.
+   * @param len the length of the string in bytes.
+   * @return true if and only if the string is valid UTF-8 without NUL bytes.
+   */
+  simdutf_warn_unused virtual bool
+  validate_utf8_text(const char *buf, size_t len) const noexcept = 0;
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8

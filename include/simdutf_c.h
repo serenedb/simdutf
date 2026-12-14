@@ -88,6 +88,10 @@ typedef enum simdutf_encoding_type {
 /* Validate UTF-8: returns true iff input is valid UTF-8 */
 bool simdutf_validate_utf8(const char *buf, size_t len);
 
+/* Validate UTF-8 text: returns true iff input is valid UTF-8 without NUL bytes
+ */
+bool simdutf_validate_utf8_text(const char *buf, size_t len);
+
 /* Validate UTF-8 with detailed result */
 simdutf_result simdutf_validate_utf8_with_errors(const char *buf, size_t len);
 

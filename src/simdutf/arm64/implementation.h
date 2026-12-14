@@ -23,6 +23,8 @@ public:
 #if SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
   simdutf_warn_unused bool validate_utf8(const char *buf,
                                          size_t len) const noexcept final;
+  simdutf_warn_unused bool validate_utf8_text(const char *buf,
+                                              size_t len) const noexcept final;
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 #if SIMDUTF_FEATURE_UTF8
   simdutf_warn_unused result

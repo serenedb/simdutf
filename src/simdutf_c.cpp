@@ -72,6 +72,10 @@ bool simdutf_validate_utf8(const char *buf, size_t len) {
   return simdutf::validate_utf8(buf, len);
 }
 
+bool simdutf_validate_utf8_text(const char *buf, size_t len) {
+  return simdutf::validate_utf8_text(buf, len);
+}
+
 simdutf_result simdutf_validate_utf8_with_errors(const char *buf, size_t len) {
   return to_c_result(simdutf::validate_utf8_with_errors(buf, len));
 }

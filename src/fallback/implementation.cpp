@@ -37,6 +37,12 @@ simdutf_warn_unused bool
 implementation::validate_utf8(const char *buf, size_t len) const noexcept {
   return scalar::utf8::validate(buf, len);
 }
+
+simdutf_warn_unused bool
+implementation::validate_utf8_text(const char *buf, size_t len) const noexcept {
+  return scalar::utf8::validate(buf, len) &&
+         (len == 0 || std::memchr(buf, 0, len) == nullptr);
+}
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8

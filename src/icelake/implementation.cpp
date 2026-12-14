@@ -377,6 +377,75 @@ implementation::validate_utf8(const char *buf, size_t len) const noexcept {
   checker.check_eof();
   return !checker.errors();
 }
+
+// Validates UTF-8 without NUL bytes from ptr on. The bytes before ptr are
+// ASCII, so the checker starts at a character boundary.
+simdutf_really_inline bool validate_utf8_text_from(const char *ptr,
+                                                   const char *end) noexcept {
+  avx512_utf8_checker checker{};
+  __mmask64 nul = 0;
+  ptrdiff_t left_at_next_check = (end - ptr) - 1024;
+  for (; end - ptr >= 64; ptr += 64) {
+    const __m512i utf8 = _mm512_loadu_si512((const __m512i *)ptr);
+    nul = _kor_mask64(nul, _mm512_testn_epi8_mask(utf8, utf8));
+    if (!checker.check_next_input(utf8) &&
+        simdutf_unlikely(end - ptr <= left_at_next_check)) {
+      if (nul != 0 || checker.errors()) {
+        return false;
+      }
+      left_at_next_check = (end - ptr) - 1024;
+    }
+  }
+  if (end != ptr) {
+    const __mmask64 tail = ~UINT64_C(0) >> (64 - (end - ptr));
+    const __m512i utf8 = _mm512_maskz_loadu_epi8(tail, (const __m512i *)ptr);
+    nul = _kor_mask64(nul, _mm512_mask_testn_epi8_mask(tail, utf8, utf8));
+    checker.check_next_input(utf8);
+  }
+  checker.check_eof();
+  return nul == 0 && !checker.errors();
+}
+
+simdutf_warn_unused bool
+implementation::validate_utf8_text(const char *buf, size_t len) const noexcept {
+  // Text is mostly ASCII, and a byte is an ASCII character other than NUL
+  // exactly when it is above zero as a signed byte. The check keeps no state,
+  // so the blocks may overlap: after the first one the loads move to a
+  // 64-byte boundary, where none straddles a cache line.
+  const __m512i zero = _mm512_setzero_si512();
+  const char *ptr = buf;
+  const char *end = buf + len;
+  if (len >= 256) {
+    const __m512i head = _mm512_loadu_si512((const __m512i *)ptr);
+    if (_mm512_cmple_epi8_mask(head, zero) != 0) {
+      return validate_utf8_text_from(ptr, end);
+    }
+    ptr += 64 - reinterpret_cast<uintptr_t>(ptr) % 64;
+    for (; end - ptr >= 256; ptr += 256) {
+      const __m512i least = _mm512_min_epi8(
+          _mm512_min_epi8(_mm512_loadu_si512((const __m512i *)ptr),
+                          _mm512_loadu_si512((const __m512i *)(ptr + 64))),
+          _mm512_min_epi8(_mm512_loadu_si512((const __m512i *)(ptr + 128)),
+                          _mm512_loadu_si512((const __m512i *)(ptr + 192))));
+      if (_mm512_cmple_epi8_mask(least, zero) != 0) {
+        return validate_utf8_text_from(ptr, end);
+      }
+    }
+  }
+  for (; end - ptr >= 64; ptr += 64) {
+    const __m512i in = _mm512_loadu_si512((const __m512i *)ptr);
+    if (_mm512_cmple_epi8_mask(in, zero) != 0) {
+      return validate_utf8_text_from(ptr, end);
+    }
+  }
+  if (end == ptr) {
+    return true;
+  }
+  const __mmask64 tail = ~UINT64_C(0) >> (64 - (end - ptr));
+  const __m512i in = _mm512_maskz_loadu_epi8(tail, (const __m512i *)ptr);
+  return _mm512_mask_cmple_epi8_mask(tail, in, zero) == 0 ||
+         validate_utf8_text_from(ptr, end);
+}
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8

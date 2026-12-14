@@ -142,6 +142,12 @@ implementation::validate_utf8(const char *src, size_t len) const noexcept {
   size_t count = rvv_count_valid_utf8(src, len);
   return scalar::utf8::validate(src + count, len - count);
 }
+
+simdutf_warn_unused bool
+implementation::validate_utf8_text(const char *src, size_t len) const noexcept {
+  return validate_utf8(src, len) &&
+         (len == 0 || std::memchr(src, 0, len) == nullptr);
+}
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8

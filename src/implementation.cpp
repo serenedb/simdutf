@@ -306,6 +306,12 @@ public:
   validate_utf8(const char *buf, size_t len) const noexcept final override {
     return set_best()->validate_utf8(buf, len);
   }
+
+  simdutf_warn_unused bool
+  validate_utf8_text(const char *buf,
+                     size_t len) const noexcept final override {
+    return set_best()->validate_utf8_text(buf, len);
+  }
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8
@@ -997,6 +1003,11 @@ public:
     // provide the fallback, it implies that the programmer would need a
     // fallback for our fallback.
   }
+
+  simdutf_warn_unused bool
+  validate_utf8_text(const char *, size_t) const noexcept final override {
+    return false;
+  }
 #endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
 #if SIMDUTF_FEATURE_UTF8
@@ -1626,6 +1637,10 @@ get_default_implementation() {
 #if SIMDUTF_FEATURE_UTF8
 simdutf_warn_unused bool validate_utf8(const char *buf, size_t len) noexcept {
   return get_default_implementation()->validate_utf8(buf, len);
+}
+simdutf_warn_unused bool validate_utf8_text(const char *buf,
+                                            size_t len) noexcept {
+  return get_default_implementation()->validate_utf8_text(buf, len);
 }
 simdutf_warn_unused result validate_utf8_with_errors(const char *buf,
                                                      size_t len) noexcept {
